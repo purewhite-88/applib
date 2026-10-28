@@ -4,6 +4,7 @@ import uiautomator2 as u2
 from applib_ui.utils.log import logger
 from applib_ui.utils.common import general_file_path, general_video_path
 from .recorder import ScrcpyRecorder
+from .install import install_apk
 
 
 class Driver:
@@ -36,21 +37,13 @@ class Driver:
         logger.info(f"卸载应用: {self.package}")
         self.d.app_uninstall(self.package)
 
-    def install_app(self, apk_url, package: str = None):
-        """
-        安装应用
-        @param apk_url: apk链接
-        @param package: 应用包名
-        @return:
-        """
-        if self.package is None:
-            if package is None:
-                raise KeyError('package不能为空')
-            else:
-                self.package = package
-        self.d.app_uninstall(self.package)
+    def install_app(self, apk_url, package: str = None, *, confirm_texts=None, timeout=180):
+        """安装 APK 文件或下载链接；不自动卸载已有应用。"""
         logger.info(f"安装应用: {apk_url}")
-        self.d.app_install(apk_url)
+        result = install_apk(self.d, apk_url, confirm_texts=confirm_texts, timeout=timeout)
+        if package is not None:
+            self.package = package
+        return result
 
     def start_app(self, package: str = None, activity: str = None, use_monkey: bool = False):
         """

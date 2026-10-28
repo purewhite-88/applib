@@ -7,6 +7,7 @@ from .utils.log import logger
 from .page import Page
 from .element import Elem
 from .case import TestCase
+from .device import install_app
 
 
 __version__ = "0.0.1"

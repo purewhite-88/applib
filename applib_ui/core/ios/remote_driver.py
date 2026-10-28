@@ -1,3 +1,4 @@
+import os
 import shutil
 
 import allure
@@ -6,6 +7,7 @@ import time
 import subprocess
 
 from .remote_wda import RemoteWdaInit
+from .permissions import grant_launch_permissions
 
 from applib_ui.utils.log import logger
 from applib_ui.utils.common import general_file_path
@@ -85,24 +87,17 @@ class RemoteDriver:
         print(output)
 
     def install_app(self, ipa_url, bundle_id: str = None):
-        """
-        安装应用
-        @param ipa_url:
-        @param bundle_id
-        @return:
-        """
-        if self.bundle_id is None:
-            if bundle_id is None:
-                raise KeyError('bundle_id不能为空')
-            else:
-                self.bundle_id = bundle_id
-        self.uninstall_app(self.bundle_id)
-        cmd = f"{self.sib_path} -u {self.udid} app install -p {ipa_url}"
-        print(cmd)
-        output = subprocess.getoutput(cmd)
-        print(output)
+        """安装 IPA 文件；需要有效签名，不自动卸载已有应用。"""
+        logger.info(f"安装应用: {ipa_url}")
+        subprocess.run(
+            [self.sib_path, '-u', self.udid, 'app', 'install', '-p', os.fspath(ipa_url)],
+            check=True,
+        )
+        if bundle_id is not None:
+            self.bundle_id = bundle_id
+        logger.info(f"{self.udid} 安装应用成功")
 
-    def start_app(self, bundle_id: str = None):
+    def start_app(self, bundle_id: str = None, *, first_launch=False):
         """
         启动应用
         @return:
@@ -114,6 +109,8 @@ class RemoteDriver:
                 self.bundle_id = bundle_id
         logger.info(f"启动应用: {self.bundle_id}")
         self.d.app_start(self.bundle_id)
+        if first_launch:
+            grant_launch_permissions(self.d)
 
     def stop_app(self, bundle_id: str = None):
         """

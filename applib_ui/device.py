@@ -1,6 +1,32 @@
-"""设备连接的创建与释放，供 pytest fixture 使用。"""
+"""设备安装工具及 pytest 驱动生命周期。"""
+
+from pathlib import Path
+import subprocess
 
 from .running.conf import App
+
+
+def install_app(app_path, did=None, *, confirm_texts=None, timeout=180):
+    """安装本地 APK / IPA；多设备时用 did 指定 Android serial 或 iOS UDID。"""
+    path = Path(app_path).expanduser()
+    suffix = path.suffix.lower()
+    if suffix not in ('.apk', '.ipa'):
+        raise ValueError('安装文件必须是 .apk 或 .ipa')
+    if not path.is_file():
+        raise FileNotFoundError(path)
+
+    if suffix == '.apk':
+        import uiautomator2 as u2
+
+        from .core.android.install import install_apk
+
+        return install_apk(u2.connect(did), path, confirm_texts=confirm_texts, timeout=timeout)
+
+    command = ['tidevice']
+    if did is not None:
+        command.extend(['-u', did])
+    command.extend(['install', str(path)])
+    subprocess.run(command, check=True, timeout=timeout)
 
 
 def create_driver():

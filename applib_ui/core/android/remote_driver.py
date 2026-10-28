@@ -4,6 +4,7 @@ import uiautomator2 as u2
 
 from adbutils import adb
 from .remote_adb import RemoteAdbInit
+from .install import install_apk
 from applib_ui.utils.log import logger
 from applib_ui.utils.common import general_file_path
 
@@ -76,19 +77,13 @@ class RemoteDriver:
         else:
             self.d.app_uninstall(self.package)
 
-    def install_app(self, apk_url: str, package: str = None):
-        """
-        安装应用
-        @return:
-        """
-        if self.package is None:
-            if package is None:
-                raise KeyError('package不能为空')
-            else:
-                self.d.app_install(package)
-        else:
-            self.d.app_install(self.package)
-        self.d.app_install(apk_url)
+    def install_app(self, apk_url, package: str = None, *, confirm_texts=None, timeout=180):
+        """安装 APK 文件或下载链接；不自动卸载已有应用。"""
+        logger.info(f"安装应用: {apk_url}")
+        result = install_apk(self.d, apk_url, confirm_texts=confirm_texts, timeout=timeout)
+        if package is not None:
+            self.package = package
+        return result
 
     def start_app(self, package: str = None):
         """

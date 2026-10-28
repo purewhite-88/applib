@@ -60,11 +60,20 @@ class TestCase:
         """结束录屏并上传 allure"""
         return self.dr.stop_record()
 
-    def start_app(self, force=True, activity=None, use_monkey=False):
+    def install_app(self, app_path, **kwargs):
+        """将 APK / IPA 安装到当前用例的设备，无需重复传入设备标识。"""
+        return self.dr.install_app(app_path, **kwargs)
+
+    def start_app(self, force=True, activity=None, use_monkey=False, *, first_launch=False):
+        if first_launch and App.platform != 'ios':
+            raise NotImplementedError('first_launch 自动授权目前仅支持 iOS')
         if force:
             self.stop_app()
         if App.platform == 'ios':
-            self.dr.start_app()
+            if first_launch:
+                self.dr.start_app(first_launch=True)
+            else:
+                self.dr.start_app()
         elif activity is not None:
             self.dr.start_app(activity=activity)
         elif use_monkey:
@@ -74,6 +83,25 @@ class TestCase:
 
     def stop_app(self):
         self.dr.stop_app()
+
+    def select_region(self):
+        """在 Region 页面选择 United States，最多向下滚动 5 次。"""
+        for attempt in range(6):
+            if App.platform == 'ios':
+                region = self.dr.d(name='United States', className='StaticText', visible=True)
+            else:
+                region = self.dr.d(text='United States')
+            if region.click_exists(timeout=1):
+                if App.platform == 'ios':
+                    self.dr.d(name='OK', className='Button', visible=True).click(timeout=5)
+                else:
+                    self.dr.d(text='OK').click(timeout=5)
+                logger.info('已选择并确认 Region: United States')
+                return
+            if attempt < 5:
+                self.dr.d.swipe(0.5, 0.7, 0.5, 0.5, duration=0.5)
+                time.sleep(0.5)
+        raise LookupError('向下滚动 5 次后仍未找到 Region: United States')
 
     def back(self):
         self.dr.back()

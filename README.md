@@ -41,6 +41,24 @@ def test_launch(app_driver):
     app_driver.start_app()
 ```
 
+iOS 首次启动时可传入 `first_launch=True`，自动点击启动期间出现的系统权限授权按钮：
+
+```python
+app_driver.start_app(first_launch=True)
+# TestCase 中也可使用
+self.start_app(first_launch=True)
+```
+
+本地和 Sonic 远程 iOS 驱动均支持。定位优先选择“使用 App 时允许”，其他已识别的权限选择允许。
+启动期间出现的可见 `Skip` 按钮会自动点击一次以跳过引导，随后继续处理权限弹窗。
+连续 15 秒无权限弹窗或处理总计 60 秒后结束；应用内弹窗和未识别的系统弹窗保留待处理。
+此参数只处理启动期间实际弹出的权限，不会主动触发相机、相册等功能，也不会重置已拒绝的权限。
+Android 暂未接入此参数，测试基类中使用会抛出 `NotImplementedError`。
+
+进入 Region 页面后，双端测试用例均可调用 `self.select_region()` 选择 `United States`。
+方法先检查当前屏幕，未找到则向下滚动，最多滚动 5 次；仍未找到时抛出 `LookupError`。
+选中后等待并点击地区变更确认框的 `OK`，等待超时会抛出元素查找异常。
+
 ```bash
 pytest tests/test_app.py --app-platform android --app-device SERIAL --app-package com.example.app
 pytest tests/test_app.py --app-platform ios --app-device UDID --app-package com.example.app
@@ -88,6 +106,46 @@ class TestLogin(TestCase):
 ```
 
 保留 `start_class` / `end_class`、`start` / `end` 扩展钩子，异常会交由 pytest 报告。驱动释放由 fixture 负责，`start` / `end` 失败时仍执行清理。新用例可以直接使用普通测试函数和 fixture，无需继承基类。
+
+测试类中使用 `self.install_app(...)`，自动使用当前用例已经连接的设备，无需再次传入设备标识：
+
+```python
+from applib_ui import TestCase
+
+
+class TestInstall(TestCase):
+    def test_install(self):
+        self.install_app('/path/to/app.apk')  # iOS 用例传入 .ipa
+```
+
+Android 安装期间会按文字完全匹配并点击“安装”“继续安装”“允许本次安装”“Install”，无需配置安装器包名。支持自定义文字列表和安装超时（默认 180 秒）：
+
+```python
+self.install_app(
+    '/path/to/app.apk',
+    confirm_texts=['安装', '继续安装', '确认安装'],
+    timeout=120,
+)
+# 空列表关闭自动确认
+self.install_app('/path/to/app.apk', confirm_texts=[])
+```
+
+确认仅在安装命令执行期间检查，安装结束、失败或超时后停止。成功以安装命令退出码和 `Success` 结果判断。超时会终止电脑上的安装命令，设备上的安装界面可能仍需手动处理。Android 主机需提供可执行的 `adb`；这些选项不用于 iOS 测试驱动。
+
+也可直接导入独立函数，无需测试类、pytest 会话或预先创建驱动：
+
+```python
+from applib_ui import install_app
+
+install_app('/path/to/app.apk', did='ANDROID_SERIAL')
+install_app('/path/to/app.ipa', did='IOS_UDID')
+# 仅连接一台对应平台设备时，可省略 did
+install_app('/path/to/app.apk')
+# Android 独立函数也支持自定义确认文字
+install_app('/path/to/app.apk', did='ANDROID_SERIAL', confirm_texts=['安装', '继续安装'])
+```
+
+根据 `.apk` / `.ipa` 后缀自动选择平台，支持字符串和 `pathlib.Path` 本地文件路径。`did` 直接指定 Android serial 或 iOS UDID，不读取 pytest 的设备配置；省略时由底层工具选择设备，多设备请显式指定。安装不会自动卸载已有应用，失败时抛出异常。iOS IPA 需要有效签名及设备安装权限，安装流程不启动 WDA。测试中已有驱动时仍可调用 `app_driver.install_app(...)`；后续启动应用所需的包名仍通过 `--app-package` 配置。
 
 平台专用接口分别从 `applib_ui.core.android`、`applib_ui.core.ios` 导入。专用 `TestCase` 要求配置匹配的平台，并会在每条用例开始前解锁设备。Sonic 远程连接可通过业务 `conftest.py` 设置 `App.sonic_host`、`App.sonic_user`、`App.sonic_pwd`；iOS 远程连接还需要设置 `App.sib_path`。
 
