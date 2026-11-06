@@ -65,21 +65,17 @@ class TestCase:
         return self.dr.install_app(app_path, **kwargs)
 
     def start_app(self, force=True, activity=None, use_monkey=False, *, first_launch=False):
-        if first_launch and App.platform != 'ios':
-            raise NotImplementedError('first_launch 自动授权目前仅支持 iOS')
+        options = {'first_launch': True} if first_launch else {}
         if force:
             self.stop_app()
         if App.platform == 'ios':
-            if first_launch:
-                self.dr.start_app(first_launch=True)
-            else:
-                self.dr.start_app()
+            self.dr.start_app(**options)
         elif activity is not None:
-            self.dr.start_app(activity=activity)
+            self.dr.start_app(activity=activity, **options)
         elif use_monkey:
-            self.dr.start_app(use_monkey=True)
+            self.dr.start_app(use_monkey=True, **options)
         else:
-            self.dr.start_app()
+            self.dr.start_app(**options)
 
     def stop_app(self):
         self.dr.stop_app()

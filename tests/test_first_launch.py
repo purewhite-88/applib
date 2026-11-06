@@ -97,8 +97,9 @@ def test_repeated_alert_is_bounded(clock):
 
 
 @pytest.mark.parametrize('first_launch', [False, True])
-def test_case_passes_first_launch_only_when_requested(monkeypatch, first_launch):
-    monkeypatch.setattr(App, 'platform', 'ios')
+@pytest.mark.parametrize('platform', ['android', 'ios'])
+def test_case_passes_first_launch_only_when_requested(monkeypatch, first_launch, platform):
+    monkeypatch.setattr(App, 'platform', platform)
     case = AppTestCase()
     case.dr = Mock()
     case.start_app(first_launch=first_launch)
@@ -106,13 +107,60 @@ def test_case_passes_first_launch_only_when_requested(monkeypatch, first_launch)
     case.dr.start_app.assert_called_once_with(**({'first_launch': True} if first_launch else {}))
 
 
-def test_android_first_launch_is_explicitly_unsupported(monkeypatch):
+@pytest.mark.parametrize('option', [{'activity': '.MainActivity'}, {'use_monkey': True}])
+def test_android_first_launch_keeps_launch_options(monkeypatch, option):
     monkeypatch.setattr(App, 'platform', 'android')
     case = AppTestCase()
     case.dr = Mock()
-    with pytest.raises(NotImplementedError, match='iOS'):
-        case.start_app(first_launch=True)
-    case.dr.stop_app.assert_not_called()
+    case.start_app(first_launch=True, **option)
+    case.dr.start_app.assert_called_once_with(first_launch=True, **option)
+
+
+@pytest.mark.parametrize('module_name, class_name', [
+    ('applib_ui.core.android.driver', 'Driver'),
+    ('applib_ui.core.android.remote_driver', 'RemoteDriver'),
+])
+@pytest.mark.parametrize('first_launch', [False, True])
+def test_android_grants_before_launch_and_skips_intro(module_name, class_name, first_launch):
+    pytest.importorskip('uiautomator2')
+    module = importlib.import_module(module_name)
+    driver = object.__new__(getattr(module, class_name))
+    driver.package = None
+    driver.d = Mock()
+    driver.start_app(package='com.example.app', first_launch=first_launch)
+    assert driver.package == 'com.example.app'
+    assert [call[0] for call in driver.d.mock_calls] == (
+        ['app_auto_grant_permissions', 'shell', 'app_wait', '', '().click_exists']
+        if first_launch else ['app_start']
+    )
+    if first_launch:
+        driver.d.app_start.assert_not_called()
+        driver.d.shell.assert_called_once_with([
+            'am', 'start', '-a', 'android.intent.action.MAIN',
+            '-c', 'android.intent.category.LAUNCHER', '-p', 'com.example.app',
+        ])
+        driver.d.app_auto_grant_permissions.assert_called_once_with('com.example.app')
+        driver.d.app_wait.assert_called_once_with('com.example.app', front=True, timeout=30)
+        driver.d.assert_called_once_with(textMatches='^(Skip|跳过)$')
+        driver.d.return_value.click_exists.assert_called_once_with(timeout=15)
+    else:
+        driver.d.app_start.assert_called_once_with(package_name='com.example.app', use_monkey=False)
+
+
+@pytest.mark.parametrize('module_name, class_name', [
+    ('applib_ui.core.android.driver', 'Driver'),
+    ('applib_ui.core.android.remote_driver', 'RemoteDriver'),
+])
+def test_android_launch_timeout_does_not_click_skip(module_name, class_name):
+    pytest.importorskip('uiautomator2')
+    module = importlib.import_module(module_name)
+    driver = object.__new__(getattr(module, class_name))
+    driver.package = 'com.example.app'
+    driver.d = Mock()
+    driver.d.app_wait.return_value = 0
+    with pytest.raises(RuntimeError, match='启动超时'):
+        driver.start_app(first_launch=True)
+    driver.d.assert_not_called()
 
 
 @pytest.mark.parametrize('module_name, class_name', [

@@ -41,7 +41,7 @@ def test_launch(app_driver):
     app_driver.start_app()
 ```
 
-iOS 首次启动时可传入 `first_launch=True`，自动点击启动期间出现的系统权限授权按钮：
+首次启动时可传入 `first_launch=True`，自动处理权限授权及引导跳过：
 
 ```python
 app_driver.start_app(first_launch=True)
@@ -49,11 +49,13 @@ app_driver.start_app(first_launch=True)
 self.start_app(first_launch=True)
 ```
 
-本地和 Sonic 远程 iOS 驱动均支持。定位优先选择“使用 App 时允许”，其他已识别的权限选择允许。
+本地和 Sonic 远程驱动均支持。Android 在启动前通过 ADB 授予应用声明且尚未授予的运行时权限，
+启动后等待最多 30 秒确认应用进入前台，再等待最多 15 秒点击 `Skip` 或“跳过”。
+这不包括悬浮窗、无障碍等特殊权限。
+iOS 定位优先选择“使用 App 时允许”，其他已识别的权限选择允许。
 启动期间出现的可见 `Skip` 按钮会自动点击一次以跳过引导，随后继续处理权限弹窗。
 连续 15 秒无权限弹窗或处理总计 60 秒后结束；应用内弹窗和未识别的系统弹窗保留待处理。
-此参数只处理启动期间实际弹出的权限，不会主动触发相机、相册等功能，也不会重置已拒绝的权限。
-Android 暂未接入此参数，测试基类中使用会抛出 `NotImplementedError`。
+iOS 只处理启动期间实际弹出的权限，不会主动触发相机、相册等功能，也不会重置已拒绝的权限。
 
 进入 Region 页面后，双端测试用例均可调用 `self.select_region()` 选择 `United States`。
 方法先检查当前屏幕，未找到则向下滚动，最多滚动 5 次；仍未找到时抛出 `LookupError`。

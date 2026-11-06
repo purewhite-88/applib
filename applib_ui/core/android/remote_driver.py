@@ -85,7 +85,8 @@ class RemoteDriver:
             self.package = package
         return result
 
-    def start_app(self, package: str = None):
+    def start_app(self, package: str = None, activity: str = None, use_monkey: bool = False,
+                  *, first_launch=False):
         """
         启动应用
         @return:
@@ -94,9 +95,22 @@ class RemoteDriver:
             if package is None:
                 raise KeyError('package不能为空')
             else:
-                self.d.app_start(package)
+                self.package = package
+        if first_launch:
+            self.d.app_auto_grant_permissions(self.package)
+        if activity is not None:
+            self.d.app_start(package_name=self.package, activity=activity)
+        elif first_launch and not use_monkey:
+            self.d.shell([
+                'am', 'start', '-a', 'android.intent.action.MAIN',
+                '-c', 'android.intent.category.LAUNCHER', '-p', self.package,
+            ])
         else:
-            self.d.app_start(self.package)
+            self.d.app_start(package_name=self.package, use_monkey=use_monkey)
+        if first_launch:
+            if not self.d.app_wait(self.package, front=True, timeout=30):
+                raise RuntimeError(f'应用启动超时: {self.package}')
+            self.d(textMatches='^(Skip|跳过)$').click_exists(timeout=15)
 
     def stop_app(self, package: str = None):
         """

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "applib-ui"
-version = "0.0.1"
+version = "0.0.2"
 description = "Android / iOS 通用 UI 自动化测试框架"
 readme = "README.md"
 requires-python = ">=3.10"
