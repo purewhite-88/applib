@@ -44,3 +44,12 @@ def test_cli_passes_arguments_and_exit_code(monkeypatch):
     result = CliRunner().invoke(cli, ['run', 'tests with spaces', '--app-platform', 'android', '-k', 'login'])
     assert result.exit_code == 1
     assert captured == ['tests with spaces', '--app-platform', 'android', '-k', 'login']
+
+
+@pytest.mark.parametrize('mode, expected', [(True, 'on'), ('serve', 'serve')])
+def test_runner_passes_liveview_mode(monkeypatch, mode, expected):
+    captured = []
+    monkeypatch.setattr(runner.pytest, 'main', lambda args: captured.extend(args) or 0)
+    assert main('tests', did='serial', platform='android', liveview=mode) == 0
+    index = captured.index('--app-liveview')
+    assert captured[index + 1] == expected

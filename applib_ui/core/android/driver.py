@@ -3,7 +3,7 @@ import uiautomator2 as u2
 
 from applib_ui.utils.log import logger
 from applib_ui.utils.common import general_file_path, general_video_path
-from .recorder import ScrcpyRecorder
+from .recorder import AdbRecorder
 from .install import install_apk
 
 
@@ -154,7 +154,7 @@ class Driver:
         if self._recorder is not None:
             self.stop_record()
         file_path = general_video_path(file_name, self.serial)
-        self._recorder = ScrcpyRecorder(self.serial)
+        self._recorder = AdbRecorder(self.serial)
         if not self._recorder.start(file_path):
             # 没起来：原因已由 recorder 打成 ERROR，这里返回 None，别让调用方以为正在录
             self._recorder = None
@@ -168,29 +168,15 @@ class Driver:
         """
         if self._recorder is None:
             return None
-        file_path = self._recorder.stop()
-        self._recorder = None
-        return file_path
+        try:
+            return self._recorder.stop()
+        finally:
+            self._recorder = None
 
+    def close(self):
+        """停止尚未结束的录屏。"""
+        if self._recorder is not None:
+            self.stop_record()
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def swipe_up(self, duration=0.5):
+        self.d.swipe(0.5, 0.8, 0.5, 0.25, duration=duration)

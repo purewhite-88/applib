@@ -53,23 +53,6 @@ def stop_wda(udid):
     LocalWdaInit(udid=udid).kill_wda_server()
 
 
-# @main.command()
-# @click.option('-p', '--platform', help="Specify the platform.")
-# @click.option('-u', '--url', help="Specify the url.")
-# def inspector(platform, url):
-#     """
-#     获取元素定位信息
-#     @param platform: 平台，android、ios、web
-#     @param url：针对web，需要录制的页面的url
-#     @return:
-#     """
-#     import os
-#     if platform in ['android', 'ios', 'web']:
-#         os.system('weditor')
-#     elif platform == 'web':
-#         if not url:
-#             raise KeyError('url不能为空')
-#         os.system(f'playwright codegen {url}')
-#     else:
-#         raise KeyError('只支持android、ios、web')
+from .debug import register
 
+register(main)

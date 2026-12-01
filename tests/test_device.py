@@ -1,6 +1,6 @@
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -48,3 +48,27 @@ def test_start_app_supports_remote_android_signature(monkeypatch):
     monkeypatch.setattr(App, 'platform', 'android')
     case.start_app(force=False)
     assert calls == ['start']
+
+
+@pytest.mark.parametrize('platform', ['android', 'ios'])
+def test_stop_record_detaches_recorder_even_if_stop_fails(platform):
+    import importlib
+    module = importlib.import_module(f'applib_ui.core.{platform}.driver')
+    driver = module.Driver.__new__(module.Driver)
+    driver._recorder = Mock()
+    driver._recorder.stop.side_effect = RuntimeError('recording failed')
+    with pytest.raises(RuntimeError, match='recording failed'):
+        driver.stop_record()
+    assert driver._recorder is None
+    assert driver.stop_record() is None
+
+
+def test_ios_close_stops_recording_before_killing_transport():
+    from applib_ui.core.ios.driver import Driver
+    driver = Driver.__new__(Driver)
+    calls = Mock()
+    driver._recorder = calls.recorder
+    driver.p1, driver.p2, driver.p3 = calls.tunnel, calls.wda, calls.relay
+    driver.close()
+    assert calls.mock_calls[0] == call.recorder.stop()
+    calls.tunnel.kill.assert_called_once()

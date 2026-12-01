@@ -178,8 +178,5 @@ class RemoteDriver:
         self.shell("input keyevent WAKEUP")
         self.d.swipe(0.1, 0.9, 0.9, 0.1)
 
-
-
-
-
-
+    def swipe_up(self, duration=0.5):
+        self.d.swipe(0.5, 0.8, 0.5, 0.25, duration=duration)

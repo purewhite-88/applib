@@ -124,10 +124,11 @@ class Driver(object):
         清除tunner、wda、relay进程
         @return:
         """
-        # try:
-        #     self.stop_record()
-        # except Exception:
-        #     pass
+        if self._recorder is not None:
+            try:
+                self.stop_record()
+            except Exception as e:
+                logger.warning(f"关闭录屏失败: {e}")
         try:
             self.p1.kill()
             self.p2.kill()
@@ -277,6 +278,10 @@ class Driver(object):
         """
         if self._recorder is None:
             return None
-        file_path = self._recorder.stop()
-        self._recorder = None
-        return file_path
+        try:
+            return self._recorder.stop()
+        finally:
+            self._recorder = None
+
+    def swipe_up(self, duration=0.5):
+        self.d.swipe(0.5, 0.85, 0.5, 0.25, duration=duration)

@@ -10,5 +10,5 @@ from .case import TestCase
 from .device import install_app
 
 
-__version__ = "0.0.2"
+__version__ = "0.0.3"
 __description__ = "Android / iOS 通用 UI 自动化测试框架"

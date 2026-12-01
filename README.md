@@ -28,7 +28,7 @@ python -m pip install -e '/path/to/applib-ui[android,ios,image,ocr]'
 
 仅安装基础包 `python -m pip install -e /path/to/applib-ui` 即可使用 pytest 插件与通用工具。设备驱动和识别库按实际使用的功能安装。
 
-Android 需要可用的 adb 及已授权设备；iOS 需要 macOS、已签名且可运行的 WDA，以及现有 WDA 启动流程所需的 tidevice / go-ios 工具。录屏还需要对应平台使用的 scrcpy / ffmpeg。
+Android 需要可用的 adb 及已授权设备，录屏使用设备自带的 `screenrecord`，不再依赖 scrcpy；iOS 需要 macOS、已签名且可运行的 WDA，以及现有 WDA 启动流程所需的 tidevice / go-ios 工具。iOS 录屏还需要 ffmpeg。
 
 ## 使用 pytest
 
@@ -177,11 +177,58 @@ exit_code = main(
 raise SystemExit(exit_code)
 ```
 
+## 设备调试台
+
+```bash
+applib-ui debug
+# 不自动打开浏览器
+APPLIB_UI_DEBUG_OPEN=0 applib-ui debug
+# 等效入口
+python -m applib_ui.debug
+```
+
+调试台只监听本机 `127.0.0.1`，在网页中选择 Android / iOS 设备。iOS 自动启动隧道、WDA 和端口转发。
+支持截图拾取元素、查看控件树、点击、滑动和复制 `Elem(...)` 代码。生成的代码使用 `android=` / `ios=`，
+未拾取的平台以 XPath TODO 占位，需要自行补齐。刷新会同时更新截图和控件树。
+仅支持控件树定位，不生成 OCR / 图像定位；连接调试台时请勿同时在该设备运行用例。
+
+## 实时看板与 HTML 报告
+
+程序入口和 pytest 均可开启看板，默认关闭：
+
+```python
+from applib_ui import main
+
+main('tests', did='SERIAL', pkg='com.example.app', platform='android', liveview=True)
+# liveview='serve'：仅启动本地服务，不打开浏览器，结束后立即退出，适用于 CI
+```
+
+```bash
+pytest tests --app-platform android --app-device SERIAL --app-liveview on
+applib-ui run tests --app-platform android --app-device SERIAL --app-liveview serve
+```
+
+看板展示设备画面、按用例分组的日志、结果与耗时，并提供截图/录像查看、报告导出和停止测试。
+停止会先等待当前用例清理，8 秒未结束则发送中断信号。看板不影响 pytest 的退出码。
+`--collect-only` 不启动看板或连接设备。
+
+开启看板后，运行结束自动在当前目录生成 `applib-ui-<设备>-<时间>.html`。
+截图和录像从 `shots/`、`videos/` 收集，单个文件不超过 200 MiB 时内嵌到报告；
+超出上限的文件以本地链接引用，分享报告时需同时提供对应文件。
+交互模式结束后默认保留看板 300 秒，可以继续查看产物，或点击“关闭看板”退出。
+`APPLIB_UI_LIVEVIEW_KEEP` 可调整保留秒数，`0` 表示等待手动关闭。
+
+Android 录屏先写入设备 `/sdcard`，停止后通过 ADB 拉回并删除设备端文件。
+长时间录屏依赖设备对 `screenrecord --time-limit 0` 的支持，需在目标设备验证。
+双端本地与远程驱动及测试基类提供 `swipe_up(duration=0.5)` 快捷上滑方法。
+
 ## 配置与目录
 
 - `applib_ui/core/android/`：Android 本地 / 远程驱动、元素及录屏。
 - `applib_ui/core/ios/`：iOS 驱动、WDA、元素及录屏。
 - `applib_ui/core/img/`、`applib_ui/core/ocr/`：图像及 OCR。
+- `applib_ui/debug/`：网页设备调试台、控件树和定位代码生成。
+- `applib_ui/running/liveview.py`：实时看板及 HTML 报告。
 - `applib_ui/pytest_plugin.py`：pytest 参数、配置和 fixture。
 - `applib_ui/running/`：程序入口及默认 YAML 配置。
 - `applib_ui/utils/`：通用工具。

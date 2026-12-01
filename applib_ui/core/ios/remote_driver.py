@@ -205,13 +205,5 @@ class RemoteDriver:
             time.sleep(1)
         logger.info("结束检测")
 
-
-
-
-
-
-
-
-
-
-
+    def swipe_up(self, duration=0.5):
+        self.d.swipe(0.5, 0.85, 0.5, 0.25, duration=duration)

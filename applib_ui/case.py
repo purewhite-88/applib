@@ -101,3 +101,6 @@ class TestCase:
 
     def back(self):
         self.dr.back()
+
+    def swipe_up(self, duration=0.5):
+        return self.dr.swipe_up(duration=duration)

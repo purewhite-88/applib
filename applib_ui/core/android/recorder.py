@@ -1,100 +1,73 @@
 """
-基于本机 scrcpy 命令行的安卓录屏。
+安卓录屏：走设备自带的 screenrecord，录完 adb pull 回本地。
+
+为什么不再用 scrcpy：
+- `--no-window` 下偶发 SIGSEGV（returncode=-11），一崩用例就红；
+- 要占本机 27183-27199 共 17 个端口，泄漏一个少一个，跑到第 16 次必挂；
+- 还依赖本机二进制、OpenGL 和 ffmpeg。
+screenrecord 是系统自带（Android 4.4+）、不占本地端口，代价是文件先写设备、要 pull 回来。
+
+关键参数 `--time-limit 0`：去掉默认的 180 秒上限，可以一直录到我们发信号为止，
+所以不需要分段录制再拼接。
 """
 import os
 import shutil
+import shlex
 import signal
 import subprocess
 import tempfile
 import time
+import uuid
 
 import allure
 
 from applib_ui.utils.log import logger
 
+# 设备端落地目录：/sdcard 不需要额外权限，pull 完立即删
+_REMOTE_DIR = "/sdcard"
+# 码率：静止画面实际码率远低于它，4M 与原 scrcpy 配置持平
+_BIT_RATE = "4000000"
+# 等设备端文件出现（编码器初始化 + 首个分片落盘）
+_START_TIMEOUT = 10
+_START_RETRY = 2
+# kill -2 之后要等 screenrecord 把 moov 写完，否则 pull 回来的文件放不了
+_STOP_WAIT = 1.5
 
-def _find_scrcpy():
-    path = shutil.which("scrcpy")
-    if path:
-        return path
-    for candidate in ("/opt/homebrew/bin/scrcpy", "/usr/local/bin/scrcpy"):
-        if os.path.isfile(candidate):
-            return candidate
-    return None
 
-
-class ScrcpyRecorder:
-    #: 启动失败后重启 scrcpy 的重试次数（adb 抖动、设备被占用等偶发问题）
-    START_RETRY = 2
+class AdbRecorder:
+    """一台设备一个实例；start / stop 必须配对，stop 负责 pull 并清理设备端文件"""
 
     def __init__(self, serial: str):
         self.serial = serial
-        self.file_path = None
-        self.proc = None
+        self.file_path = None      # 本地目标路径
+        self.remote = None         # 设备端路径
+        self.proc = None           # 一直挂着的 `adb shell screenrecord`
         self._log_file = None
 
-    def start(self, file_path: str, timeout: float = 10) -> bool:
-        """
-        启动录屏：等录屏文件真正开始写数据才算成功，失败会重启 scrcpy 重试
-        @param file_path: 输出文件
-        @param timeout: 单次等待"文件开始写入"的上限
-        @return: 是否成功启动；最终失败只记日志不抛异常（录屏是辅助能力，不该让功能用例失败）
-        """
-        scrcpy_bin = _find_scrcpy()
-        if not scrcpy_bin:
-            raise FileNotFoundError(
-                "未找到 scrcpy，请先执行: brew install scrcpy"
-            )
+    # ---------- adb 小工具 ----------
+    def _adb(self, *args, timeout=15):
+        return subprocess.run(["adb", "-s", self.serial, *args],
+                              capture_output=True, text=True, timeout=timeout)
 
-        self.file_path = file_path
-        base_cmd = [
-            scrcpy_bin,
-            "-s", self.serial,
-            "--record", file_path,
-            "--no-playback",
-            "--no-audio",
-        ]
-        last_error = ""
-        for attempt in range(1, self.START_RETRY + 1):
-            logger.info(f"开始录屏({attempt}/{self.START_RETRY}): {file_path}")
-            # 每次重试前清掉上一次的残留文件，否则"文件非空"的判断会被旧文件骗过去
-            if os.path.exists(file_path):
-                os.remove(file_path)
-            try:
-                self._launch(base_cmd, timeout)
-                logger.info(f"录屏已开始: {file_path}")
-                return True
-            except RuntimeError as e:
-                last_error = str(e)
-                logger.warning(f"第 {attempt}/{self.START_RETRY} 次启动录屏失败：{last_error}")
-                # 清掉半死的进程，避免多个 scrcpy 抢同一个设备
-                self._terminate(timeout=5)
-                if attempt < self.START_RETRY:
-                    time.sleep(0.5)
+    def _shell(self, cmd, timeout=15):
+        return self._adb("shell", cmd, timeout=timeout)
 
-        logger.error(f"scrcpy 录屏没起来，本次不会生成录屏文件：{last_error}")
-        return False
+    def _remote_size(self) -> int:
+        out = self._shell(f"stat -c %s {shlex.quote(self.remote)} 2>/dev/null || echo 0").stdout.strip()
+        try:
+            return int(out or 0)
+        except ValueError:
+            return 0
 
-    def _launch(self, base_cmd, timeout: float):
-        """起 scrcpy 并等它真的开始写文件（含 --no-window 不被支持时的回退）"""
-        self.proc = self._popen(base_cmd + ["--no-window"])
-        time.sleep(0.3)
-        if self.proc.poll() is not None:
-            log = self._read_log()
-            if "unknown" in log.lower() or "unrecognized" in log.lower():
-                logger.warning("当前 scrcpy 不支持 --no-window，回退后再启动")
-                self.proc = self._popen(base_cmd)
-            else:
-                raise RuntimeError(f"scrcpy 启动失败: {log}")
-
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"scrcpy 启动失败: {self._read_log()}")
-            if os.path.exists(self.file_path) and os.path.getsize(self.file_path) > 0:
-                return
-            time.sleep(0.2)
-        raise RuntimeError(f"等待录屏文件写入超时({timeout}s)")
+    def _device_pid(self):
+        """设备端 screenrecord 的 pid；没有则 None"""
+        out = self._shell("pidof screenrecord").stdout.strip()
+        for pid in out.split():
+            if pid.isdigit() and self.remote:
+                args = self._shell(f"cat /proc/{pid}/cmdline").stdout.split('\x00')
+                if self.remote in args:
+                    return pid
+        return None
 
     def _popen(self, cmd):
         self._close_log()
@@ -107,57 +80,85 @@ class ScrcpyRecorder:
             start_new_session=True,
         )
 
-    def _read_log(self):
+    def _read_log(self) -> str:
         if self._log_file is None:
             return ""
         self._log_file.seek(0)
-        return self._log_file.read().decode("utf-8", errors="ignore").strip()
+        return self._log_file.read().decode("utf-8", "replace")
 
     def _close_log(self):
         if self._log_file is not None:
-            self._log_file.close()
+            try:
+                self._log_file.close()
+            except OSError:
+                pass
             self._log_file = None
 
-    def _signal_group(self, sig):
-        if self.proc is None:
-            return
-        try:
-            os.killpg(self.proc.pid, sig)
-        except ProcessLookupError:
-            pass
+    # ---------- 录制 ----------
+    def start(self, file_path: str) -> bool:
+        if not shutil.which("adb"):
+            raise FileNotFoundError("未找到 adb，请确认 platform-tools 已加入 PATH")
 
-    def _terminate(self, timeout: float = 15):
-        """SIGINT → SIGTERM → SIGKILL，逐级结束 scrcpy 进程组"""
-        if self.proc is None or self.proc.poll() is not None:
-            return
-        self._signal_group(signal.SIGINT)
-        try:
-            self.proc.wait(timeout=timeout)
-            return
-        except subprocess.TimeoutExpired:
-            logger.warning("scrcpy SIGINT 未退出，尝试 SIGTERM")
-        self._signal_group(signal.SIGTERM)
-        try:
-            self.proc.wait(timeout=5)
-            return
-        except subprocess.TimeoutExpired:
-            logger.error("scrcpy 停止超时，强制结束进程")
-        self._signal_group(signal.SIGKILL)
-        try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
+        self.file_path = file_path
+        self.remote = f"{_REMOTE_DIR}/applib-ui-{uuid.uuid4().hex}.mp4"
+        cmd = ["adb", "-s", self.serial, "shell", shlex.join([
+            "screenrecord", "--time-limit", "0", "--bit-rate", _BIT_RATE, self.remote,
+        ])]
+
+        for attempt in range(1, _START_RETRY + 1):
+            if os.path.exists(file_path):
+                os.remove(file_path)
+            self._shell(f"rm -f {self.remote}")
+            self.proc = self._popen(cmd)
+
+            deadline = time.time() + _START_TIMEOUT
+            started = False
+            while time.time() < deadline:
+                if self.proc.poll() is not None:
+                    break
+                if self._remote_size() > 0:
+                    started = True
+                    break
+                time.sleep(0.3)
+
+            if started:
+                logger.info(f"录屏已开始({attempt}/{_START_RETRY}): {file_path}"
+                            f"（设备端 {self.remote}）")
+                return True
+
+            err = self._read_log().strip()
+            logger.warning(f"第 {attempt}/{_START_RETRY} 次启动录屏失败："
+                           f"{err.splitlines()[0] if err else '设备端文件未写入'}")
+            self._stop_device()
+            if attempt < _START_RETRY:
+                time.sleep(0.5)
+
+        logger.error(f"screenrecord 没起来，本次不会生成录屏文件：{self._read_log()[-400:] or '(无输出)'}")
+        self._shell(f"rm -f {self.remote}")
+        self.proc = None
+        self.remote = None
+        self._close_log()
+        return False
 
     def stop(self):
-        self._terminate(timeout=15)
-        if self.proc is not None and self.proc.poll() not in (0, None, -signal.SIGINT, -signal.SIGTERM):
-            logger.error(f"scrcpy 退出异常(returncode={self.proc.returncode}): {self._read_log()}")
-        # 关掉日志前留一份，便于定位"为什么没录上"
-        scrcpy_log = self._read_log()
-        self.proc = None
-        self._close_log()
+        """停录制 → 等 moov 落盘 → pull 回本地 → 删设备端文件"""
+        if self.proc is None and not self.remote:
+            return None
+        self._stop_device()
+        # screenrecord 收到 SIGINT 后才会写 moov，早了 pull 回来就是坏文件
+        time.sleep(_STOP_WAIT)
+        try:
+            ok = self._pull() if self.remote else False
+        finally:
+            try:
+                if self.remote:
+                    self._shell(f"rm -f {self.remote}")
+            finally:
+                self.proc = None
+                self.remote = None
+                self._close_log()
 
-        if self.file_path and os.path.exists(self.file_path) and os.path.getsize(self.file_path) > 0:
+        if ok and self.file_path and os.path.getsize(self.file_path) > 0:
             logger.info(f"录屏保存至: {self.file_path}")
             logger.info("录屏上传allure报告")
             allure.attach.file(
@@ -167,5 +168,37 @@ class ScrcpyRecorder:
             )
             return self.file_path
 
-        logger.error("录屏文件为空或不存在" + (f"；scrcpy 日志: {scrcpy_log[-300:]}" if scrcpy_log else ""))
+        logger.error("录屏文件为空或不存在（screenrecord 可能被系统杀掉，或设备存储不可写）")
         return None
+
+    def _stop_device(self):
+        """给设备端 screenrecord 发 SIGINT，并确保本地那个 adb shell 也退出"""
+        pid = self._device_pid()
+        if pid:
+            self._shell(f"kill -2 {pid}")
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                logger.warning("adb shell 未退出，强制结束本地进程")
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+
+    def _pull(self) -> bool:
+        parent = os.path.dirname(os.path.abspath(self.file_path))
+        os.makedirs(parent, exist_ok=True)
+        try:
+            result = self._adb("pull", self.remote, self.file_path, timeout=120)
+        except subprocess.TimeoutExpired:
+            logger.error("adb pull 超时（文件过大或设备卡住）")
+            return False
+        if result.returncode != 0:
+            logger.error(f"adb pull 失败: {result.stderr.strip()[:200]}")
+            return False
+        return os.path.exists(self.file_path) and os.path.getsize(self.file_path) > 0
